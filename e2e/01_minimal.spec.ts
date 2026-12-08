@@ -15,6 +15,32 @@ async function waitForHydration(page: Page) {
   );
 }
 
+// In dev, Chromium can report a Waku RSC fetch as aborted once the page has
+// read it, which leaves Playwright without its body, so read it on the way.
+async function captureNextRsc(page: Page, url: string) {
+  let resolve!: (body: string) => void;
+  let reject!: (error: unknown) => void;
+  const body = new Promise<string>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  await page.route(
+    url,
+    async (route) => {
+      try {
+        const response = await route.fetch();
+        resolve(await response.text());
+        await route.fulfill({ response });
+      } catch (error) {
+        reject(error);
+        throw error;
+      }
+    },
+    { times: 1 },
+  );
+  return { body };
+}
+
 test('server render cache + opt-in etag skip + invalidation', async ({
   page,
   browser,
@@ -23,9 +49,9 @@ test('server render cache + opt-in etag skip + invalidation', async ({
   await waitForHydration(page);
   await expect(page.getByTestId('home-heading')).toBeVisible();
 
-  const firstRsc = page.waitForResponse('**/RSC/R/cached.txt**');
+  const firstRsc = await captureNextRsc(page, '**/RSC/R/cached.txt**');
   await page.getByTestId('to-cached').click();
-  const firstBody = await (await firstRsc).text();
+  const firstBody = await firstRsc.body;
   const content = page.getByTestId('cached-content');
   await expect(content).toHaveText(/cached render #\d+/);
   const firstContent = await content.textContent();
@@ -57,9 +83,9 @@ test('server render cache + opt-in etag skip + invalidation', async ({
 
   await page.getByTestId('to-home').click();
   await expect(page.getByTestId('home-heading')).toBeVisible();
-  const secondRsc = page.waitForResponse('**/RSC/R/cached.txt**');
+  const secondRsc = await captureNextRsc(page, '**/RSC/R/cached.txt**');
   await page.getByTestId('to-cached').click();
-  const secondBody = await (await secondRsc).text();
+  const secondBody = await secondRsc.body;
   await expect(content).toHaveText(firstContent!);
   await expect(page.getByTestId('nested-content')).toHaveText(firstNested!);
   expect(secondBody).not.toContain('cached-content');
@@ -68,9 +94,9 @@ test('server render cache + opt-in etag skip + invalidation', async ({
   await expect(page.getByTestId('home-heading')).toBeVisible();
   const invalidation = await page.request.post('/invalidate');
   expect(invalidation.ok()).toBe(true);
-  const thirdRsc = page.waitForResponse('**/RSC/R/cached.txt**');
+  const thirdRsc = await captureNextRsc(page, '**/RSC/R/cached.txt**');
   await page.getByTestId('to-cached').click();
-  const thirdBody = await (await thirdRsc).text();
+  const thirdBody = await thirdRsc.body;
   await expect(content).toHaveText(`cached render #${firstCount + 1}`);
   await expect(page.getByTestId('nested-content')).toHaveText(
     `nested render #${firstNestedCount + 1}`,
@@ -85,9 +111,9 @@ test('the etag tracks TTL: skipped while fresh, re-sent after expiry', async ({
   await waitForHydration(page);
   await expect(page.getByTestId('home-heading')).toBeVisible();
 
-  const firstRsc = page.waitForResponse('**/RSC/R/cached-ttl.txt**');
+  const firstRsc = await captureNextRsc(page, '**/RSC/R/cached-ttl.txt**');
   await page.getByTestId('to-cached-ttl').click();
-  const firstBody = await (await firstRsc).text();
+  const firstBody = await firstRsc.body;
   const content = page.getByTestId('cached-ttl-content');
   await expect(content).toHaveText(/cached-ttl render #\d+/);
   const firstContent = await content.textContent();
@@ -96,9 +122,9 @@ test('the etag tracks TTL: skipped while fresh, re-sent after expiry', async ({
 
   await page.getByTestId('ttl-to-home').click();
   await expect(page.getByTestId('home-heading')).toBeVisible();
-  const freshRsc = page.waitForResponse('**/RSC/R/cached-ttl.txt**');
+  const freshRsc = await captureNextRsc(page, '**/RSC/R/cached-ttl.txt**');
   await page.getByTestId('to-cached-ttl').click();
-  const freshBody = await (await freshRsc).text();
+  const freshBody = await freshRsc.body;
   await expect(content).toHaveText(firstContent!);
   expect(freshBody).not.toContain('cached-ttl-content');
 
@@ -107,9 +133,12 @@ test('the etag tracks TTL: skipped while fresh, re-sent after expiry', async ({
       async () => {
         await page.getByTestId('ttl-to-home').click();
         await expect(page.getByTestId('home-heading')).toBeVisible();
-        const expiredRsc = page.waitForResponse('**/RSC/R/cached-ttl.txt**');
+        const expiredRsc = await captureNextRsc(
+          page,
+          '**/RSC/R/cached-ttl.txt**',
+        );
         await page.getByTestId('to-cached-ttl').click();
-        const expiredBody = await (await expiredRsc).text();
+        const expiredBody = await expiredRsc.body;
         return {
           content: await content.textContent(),
           sent: expiredBody.includes('cached-ttl-content'),
