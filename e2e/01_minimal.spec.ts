@@ -17,6 +17,7 @@ async function waitForHydration(page: Page) {
 
 // In dev, Chromium can report a Waku RSC fetch as aborted once the page has
 // read it, which leaves Playwright without its body, so read it on the way.
+// route.fetch() reads the whole body first, so the page gets it unstreamed.
 async function captureNextRsc(page: Page, url: string) {
   let resolve!: (body: string) => void;
   let reject!: (error: unknown) => void;
