@@ -68,7 +68,7 @@
     "unstorage": "^1.17.5",
     "vite": "^8.0.16",
     "vitest": "^4.1.9",
-    "waku": "1.0.0-rc.4",
+    "waku": "1.0.0-rc.6",
     "waku-cache": "link:"
   },
   "peerDependencies": {
